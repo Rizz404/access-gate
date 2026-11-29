@@ -43,11 +43,11 @@ func TestAllowed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(s.AddEntry(id, "203.0.113.5", "host", nil))
-	must(s.AddEntry(id, "198.51.100.0/24", "net", nil))
-	must(s.AddEntry(id, "2001:db8::/32", "v6", nil))
-	must(s.AddEntry(id, "192.0.2.1", "expired", &past))
-	must(s.AddEntry(id, "192.0.2.2", "temp", &future))
+	must(s.AddEntry(id, "203.0.113.5", "host", "", nil))
+	must(s.AddEntry(id, "198.51.100.0/24", "net", "", nil))
+	must(s.AddEntry(id, "2001:db8::/32", "v6", "", nil))
+	must(s.AddEntry(id, "192.0.2.1", "expired", "", &past))
+	must(s.AddEntry(id, "192.0.2.2", "temp", "", &future))
 
 	cases := []struct {
 		site, ip string
@@ -67,14 +67,14 @@ func TestAllowed(t *testing.T) {
 		{"unknown", "203.0.113.5", false}, // unknown site
 	}
 	for _, c := range cases {
-		got, err := s.Allowed(c.site, c.ip, now)
+		got, err := s.Allowed(c.site, c.ip, "/", now)
 		if err != nil || got != c.want {
 			t.Errorf("Allowed(%q,%q)=%v,%v want %v", c.site, c.ip, got, err, c.want)
 		}
 	}
 
 	must(s.SetSiteEnabled(id, false))
-	if ok, _ := s.Allowed("omniroute", "203.0.113.5", now); ok {
+	if ok, _ := s.Allowed("omniroute", "203.0.113.5", "/", now); ok {
 		t.Error("disabled site must deny")
 	}
 }

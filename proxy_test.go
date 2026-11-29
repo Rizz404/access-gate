@@ -25,7 +25,7 @@ func TestProxyHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	sites, _ := s.ListSites()
-	if err := s.AddEntry(sites[0].ID, "203.0.113.5", "me", nil); err != nil {
+	if err := s.AddEntry(sites[0].ID, "203.0.113.5", "me", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	app := &App{Store: s, Trusted: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
@@ -67,7 +67,7 @@ func TestProxyHandler(t *testing.T) {
 	sites, _ = s.ListSites()
 	for _, x := range sites {
 		if x.Name == "noup" {
-			s.AddEntry(x.ID, "203.0.113.5", "", nil)
+			s.AddEntry(x.ID, "203.0.113.5", "", "", nil)
 		}
 	}
 	r := httptest.NewRequest("GET", "/", nil)

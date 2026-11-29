@@ -24,7 +24,7 @@ func authReq(app *App, peer, site, xreal string) int {
 func TestAuthHandler(t *testing.T) {
 	s := newTestStore(t)
 	id := siteID(t, s, "omniroute")
-	if err := s.AddEntry(id, "203.0.113.5", "me", nil); err != nil {
+	if err := s.AddEntry(id, "203.0.113.5", "me", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	app := &App{Store: s, Trusted: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}

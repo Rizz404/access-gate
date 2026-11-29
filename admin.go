@@ -245,7 +245,7 @@ func (a *Admin) siteToggle(w http.ResponseWriter, r *http.Request, _ session) {
 }
 
 func (a *Admin) entryAdd(w http.ResponseWriter, r *http.Request, _ session) {
-	a.done(w, r, a.Store.AddEntry(id(r), r.FormValue("cidr"), r.FormValue("label"), a.expiry(r)))
+	a.done(w, r, a.Store.AddEntry(id(r), r.FormValue("cidr"), r.FormValue("label"), r.FormValue("path"), a.expiry(r)))
 }
 
 func (a *Admin) entryDelete(w http.ResponseWriter, r *http.Request, _ session) {
@@ -259,5 +259,5 @@ func (a *Admin) entryMe(w http.ResponseWriter, r *http.Request, _ session) {
 		t := a.now().Add(24 * time.Hour)
 		exp = &t
 	}
-	a.done(w, r, a.Store.AddEntry(id(r), realIP(r, a.Trusted), "IP saya", exp))
+	a.done(w, r, a.Store.AddEntry(id(r), realIP(r, a.Trusted), "IP saya", r.FormValue("path"), exp))
 }

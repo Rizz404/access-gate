@@ -93,12 +93,12 @@ func TestWhitelistMyIPFlow(t *testing.T) {
 	sites, _ := a.Store.ListSites()
 	sid := sites[0].ID
 
-	if ok, _ := a.Store.Allowed("omniroute", "198.51.100.7", a.now()); ok {
+	if ok, _ := a.Store.Allowed("omniroute", "198.51.100.7", "/", a.now()); ok {
 		t.Fatal("must be denied before whitelisting")
 	}
 	form := url.Values{"id": {"1"}, "csrf": {csrf}}
 	do(h, "POST", "/entry/me", form, c, "198.51.100.7")
-	if ok, _ := a.Store.Allowed("omniroute", "198.51.100.7", a.now()); !ok {
+	if ok, _ := a.Store.Allowed("omniroute", "198.51.100.7", "/", a.now()); !ok {
 		t.Error("my IP must be allowed after /entry/me")
 	}
 	es, _ := a.Store.ListEntries(sid)
@@ -107,7 +107,7 @@ func TestWhitelistMyIPFlow(t *testing.T) {
 	}
 
 	do(h, "POST", "/entry/delete", url.Values{"id": {"1"}, "csrf": {csrf}}, c, "")
-	if ok, _ := a.Store.Allowed("omniroute", "198.51.100.7", a.now()); ok {
+	if ok, _ := a.Store.Allowed("omniroute", "198.51.100.7", "/", a.now()); ok {
 		t.Error("must be denied after delete")
 	}
 

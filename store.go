@@ -3,12 +3,24 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
+
+const entriesCols = `(
+	id         INTEGER PRIMARY KEY,
+	site_id    INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+	cidr       TEXT NOT NULL,
+	label      TEXT NOT NULL DEFAULT '',
+	expires_at INTEGER,
+	created_at INTEGER NOT NULL,
+	path       TEXT NOT NULL DEFAULT '/',
+	UNIQUE(site_id, cidr, path)
+)`
 
 const schema = `
 CREATE TABLE IF NOT EXISTS sites (
@@ -17,15 +29,7 @@ CREATE TABLE IF NOT EXISTS sites (
 	enabled INTEGER NOT NULL DEFAULT 1,
 	upstream TEXT NOT NULL DEFAULT ''
 );
-CREATE TABLE IF NOT EXISTS entries (
-	id         INTEGER PRIMARY KEY,
-	site_id    INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-	cidr       TEXT NOT NULL,
-	label      TEXT NOT NULL DEFAULT '',
-	expires_at INTEGER,
-	created_at INTEGER NOT NULL,
-	UNIQUE(site_id, cidr)
-);
+CREATE TABLE IF NOT EXISTS entries ` + entriesCols + `;
 CREATE TABLE IF NOT EXISTS denied (
 	id   INTEGER PRIMARY KEY,
 	ts   INTEGER NOT NULL,
@@ -43,6 +47,7 @@ type Site struct {
 type Entry struct {
 	ID        int64
 	CIDR      string
+	Path      string
 	Label     string
 	ExpiresAt *time.Time
 }
@@ -71,7 +76,37 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := migrateEntryPath(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
+}
+
+// migrateEntryPath adds entries.path to DBs created before path rules. The UNIQUE constraint
+// changes too, which SQLite can only do by rebuilding the table; existing entries become "/".
+func migrateEntryPath(db *sql.DB) error {
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name='path'`).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`CREATE TABLE entries_new ` + entriesCols,
+		`INSERT INTO entries_new(id, site_id, cidr, label, expires_at, created_at)
+			SELECT id, site_id, cidr, label, expires_at, created_at FROM entries`,
+		`DROP TABLE entries`,
+		`ALTER TABLE entries_new RENAME TO entries`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -128,9 +163,14 @@ func (s *Store) ListSites() ([]Site, error) {
 	return out, rows.Err()
 }
 
-// AddEntry stores a normalized CIDR; re-adding an existing CIDR refreshes label and expiry.
-func (s *Store) AddEntry(siteID int64, cidr, label string, expires *time.Time) error {
+// AddEntry stores a normalized CIDR for a path prefix ("" = "/"); re-adding an existing
+// CIDR+path refreshes label and expiry.
+func (s *Store) AddEntry(siteID int64, cidr, label, path string, expires *time.Time) error {
 	p, err := ParseCIDR(cidr)
+	if err != nil {
+		return err
+	}
+	rp, err := ParseRulePath(path)
 	if err != nil {
 		return err
 	}
@@ -138,9 +178,9 @@ func (s *Store) AddEntry(siteID int64, cidr, label string, expires *time.Time) e
 	if expires != nil {
 		exp = expires.Unix()
 	}
-	_, err = s.db.Exec(`INSERT INTO entries(site_id, cidr, label, expires_at, created_at) VALUES(?,?,?,?,?)
-		ON CONFLICT(site_id, cidr) DO UPDATE SET label=excluded.label, expires_at=excluded.expires_at`,
-		siteID, p.String(), label, exp, time.Now().Unix())
+	_, err = s.db.Exec(`INSERT INTO entries(site_id, cidr, label, path, expires_at, created_at) VALUES(?,?,?,?,?,?)
+		ON CONFLICT(site_id, cidr, path) DO UPDATE SET label=excluded.label, expires_at=excluded.expires_at`,
+		siteID, p.String(), label, rp, exp, time.Now().Unix())
 	return err
 }
 
@@ -150,7 +190,7 @@ func (s *Store) DeleteEntry(id int64) error {
 }
 
 func (s *Store) ListEntries(siteID int64) ([]Entry, error) {
-	rows, err := s.db.Query(`SELECT id, cidr, label, expires_at FROM entries WHERE site_id=? ORDER BY id`, siteID)
+	rows, err := s.db.Query(`SELECT id, cidr, path, label, expires_at FROM entries WHERE site_id=? ORDER BY path, id`, siteID)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +199,7 @@ func (s *Store) ListEntries(siteID int64) ([]Entry, error) {
 	for rows.Next() {
 		var e Entry
 		var exp sql.NullInt64
-		if err := rows.Scan(&e.ID, &e.CIDR, &e.Label, &exp); err != nil {
+		if err := rows.Scan(&e.ID, &e.CIDR, &e.Path, &e.Label, &exp); err != nil {
 			return nil, err
 		}
 		if exp.Valid {
@@ -171,22 +211,27 @@ func (s *Store) ListEntries(siteID int64) ([]Entry, error) {
 	return out, rows.Err()
 }
 
-// activeCIDRs returns non-expired CIDRs of an enabled site; unknown or disabled site -> none.
+// rules returns all entries of an enabled site, expired ones included: an expired /admin entry
+// must keep /admin protected instead of letting it fall back to the "/" rule.
+// Unknown or disabled site -> none.
 // shortcut: queries SQLite on every call (no cache), upgrade if /auth latency or load matters.
-func (s *Store) activeCIDRs(site string, now time.Time) ([]string, error) {
-	rows, err := s.db.Query(`SELECT e.cidr FROM entries e JOIN sites st ON st.id=e.site_id
-		WHERE st.name=? AND st.enabled=1 AND (e.expires_at IS NULL OR e.expires_at>?)`, site, now.Unix())
+func (s *Store) rules(site string) ([]rule, error) {
+	rows, err := s.db.Query(`SELECT e.cidr, e.path, COALESCE(e.expires_at, 0) FROM entries e
+		JOIN sites st ON st.id=e.site_id WHERE st.name=? AND st.enabled=1`, site)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	var out []rule
 	for rows.Next() {
 		var c string
-		if err := rows.Scan(&c); err != nil {
+		var r rule
+		if err := rows.Scan(&c, &r.path, &r.expires); err != nil {
 			return nil, err
 		}
-		out = append(out, c)
+		if r.prefix, err = netip.ParsePrefix(c); err == nil {
+			out = append(out, r)
+		}
 	}
 	return out, rows.Err()
 }

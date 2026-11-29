@@ -52,10 +52,11 @@ func realIP(r *http.Request, trusted []netip.Prefix) string {
 // visitor just sees a generic origin error (520) instead of "forbidden".
 const statusDrop = 444
 
-// allowed decides the request; on deny/error it writes the response (denyCode/500) and returns false.
-func (a *App) allowed(w http.ResponseWriter, r *http.Request, denyCode int) bool {
+// allowed decides the request for rawPath; on deny/error it writes the response (denyCode/500)
+// and returns false.
+func (a *App) allowed(w http.ResponseWriter, r *http.Request, rawPath string, denyCode int) bool {
 	site, ip := r.Header.Get("X-Site"), realIP(r, a.Trusted)
-	ok, err := a.Store.Allowed(site, ip, a.now())
+	ok, err := a.Store.Allowed(site, ip, rawPath, a.now())
 	if err != nil {
 		log.Printf("auth: store error: %v", err)
 		http.Error(w, "error", http.StatusInternalServerError)
@@ -75,8 +76,9 @@ func (a *App) allowed(w http.ResponseWriter, r *http.Request, denyCode int) bool
 }
 
 // authHandler is the nginx auth_request target: 204 = allow, 403 = deny, 500 = error (nginx denies).
+// The original path comes from X-Original-URI ($request_uri); without it, path rules fail closed.
 func (a *App) authHandler(w http.ResponseWriter, r *http.Request) {
-	if a.allowed(w, r, http.StatusForbidden) {
+	if a.allowed(w, r, r.Header.Get("X-Original-URI"), http.StatusForbidden) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -84,7 +86,7 @@ func (a *App) authHandler(w http.ResponseWriter, r *http.Request) {
 // proxyHandler checks the IP, then reverse-proxies to the site's upstream (for nginx builds
 // without auth_request). Streaming (SSE) is flushed immediately; WebSocket upgrades pass through.
 func (a *App) proxyHandler(w http.ResponseWriter, r *http.Request) {
-	if !a.allowed(w, r, statusDrop) {
+	if !a.allowed(w, r, r.URL.EscapedPath(), statusDrop) {
 		return
 	}
 	up, err := a.Store.Upstream(r.Header.Get("X-Site"))
