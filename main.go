@@ -33,6 +33,15 @@ func main() {
 		fmt.Println(string(h))
 		return
 	}
+	// `access-gate totp` prints a new secret for GATE_TOTP_SECRET and the URL for authenticator apps.
+	if len(os.Args) > 1 && os.Args[1] == "totp" {
+		secret, url, err := newTOTP()
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("GATE_TOTP_SECRET=%s\n%s\n", secret, url)
+		return
+	}
 
 	hash := os.Getenv("GATE_ADMIN_HASH")
 	if hash == "" {
@@ -52,6 +61,9 @@ func main() {
 	}
 	app := &App{Store: store, Trusted: trusted}
 	admin := NewAdmin(app, []byte(hash), env("GATE_COOKIE_SECURE", "") == "1")
+	if admin.TOTP = os.Getenv("GATE_TOTP_SECRET"); admin.TOTP != "" && !validTOTPSecret(admin.TOTP) {
+		log.Fatal("GATE_TOTP_SECRET bukan base32 yang valid; buat dengan: access-gate totp")
+	}
 	if secret := os.Getenv("GATE_WEBHOOK_SECRET"); secret != "" {
 		repo := os.Getenv("GATE_UPDATE_REPO")
 		if repo == "" {

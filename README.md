@@ -21,6 +21,7 @@ Admin UI: `http://127.0.0.1:9180` · endpoint nginx: `http://127.0.0.1:9181/auth
 | `GATE_ADDR_AUTH` | `127.0.0.1:9181` | alamat `/auth` (jaga tetap loopback) |
 | `GATE_TRUSTED_PROXIES` | `127.0.0.1/32,::1/128` | peer yang boleh mengirim `X-Real-IP` |
 | `GATE_COOKIE_SECURE` | kosong | `1` jika UI dilayani lewat HTTPS |
+| `GATE_TOTP_SECRET` | kosong | 2FA login admin; buat dengan `access-gate totp`, kosong = mati |
 | `GATE_WEBHOOK_SECRET` | kosong | secret webhook GitHub; kosong = auto-update mati |
 | `GATE_UPDATE_REPO` | (wajib jika webhook aktif) | `owner/nama` repo sumber binary |
 | `GATE_STAGE_DIR` | folder `GATE_DB` | tempat binary baru disiapkan |

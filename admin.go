@@ -46,10 +46,12 @@ type Admin struct {
 	Hash   []byte
 	Secure bool         // set Secure flag on cookie (use when served over HTTPS)
 	Hook   http.Handler // optional GitHub webhook, authenticated by HMAC instead of session
+	TOTP   string       // base32 secret; empty = no second factor
 
 	mu       sync.Mutex
 	sessions map[string]session
 	fails    map[string]failInfo
+	lastStep int64 // last accepted TOTP step, to reject replayed codes
 }
 
 func NewAdmin(app *App, hash []byte, secure bool) *Admin {
@@ -119,7 +121,26 @@ func (a *Admin) authed(h func(http.ResponseWriter, *http.Request, session)) http
 }
 
 func (a *Admin) loginPage(w http.ResponseWriter, r *http.Request) {
-	tpl.ExecuteTemplate(w, "login.html", map[string]any{"Error": ""})
+	a.loginForm(w, "")
+}
+
+func (a *Admin) loginForm(w http.ResponseWriter, msg string) {
+	tpl.ExecuteTemplate(w, "login.html", map[string]any{"Error": msg, "TOTP": a.TOTP != ""})
+}
+
+// secondFactor checks the TOTP code (if enabled) and consumes its time step.
+func (a *Admin) secondFactor(code string, now time.Time) bool {
+	if a.TOTP == "" {
+		return true
+	}
+	step, ok := totpStep(a.TOTP, strings.TrimSpace(code), now)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !ok || step <= a.lastStep {
+		return false
+	}
+	a.lastStep = step
+	return true
 }
 
 func (a *Admin) loginPost(w http.ResponseWriter, r *http.Request) {
@@ -131,10 +152,13 @@ func (a *Admin) loginPost(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	if locked {
 		w.WriteHeader(http.StatusTooManyRequests)
-		tpl.ExecuteTemplate(w, "login.html", map[string]any{"Error": "Terlalu banyak percobaan, coba lagi nanti."})
+		a.loginForm(w, "Terlalu banyak percobaan, coba lagi nanti.")
 		return
 	}
-	if bcrypt.CompareHashAndPassword(a.Hash, []byte(r.FormValue("password"))) != nil {
+	// the code is only checked (and its step consumed) after the password passes, so a typo in
+	// the password does not burn a valid code; the message never says which factor failed.
+	pwOK := bcrypt.CompareHashAndPassword(a.Hash, []byte(r.FormValue("password"))) == nil
+	if !pwOK || !a.secondFactor(r.FormValue("code"), now) {
 		a.mu.Lock()
 		if f.n >= maxFails { // lockout expired, start over
 			f.n = 0
@@ -149,7 +173,11 @@ func (a *Admin) loginPost(w http.ResponseWriter, r *http.Request) {
 		}
 		a.audit("admin", ip, "login.fail", detail)
 		w.WriteHeader(http.StatusUnauthorized)
-		tpl.ExecuteTemplate(w, "login.html", map[string]any{"Error": "Password salah."})
+		msg := "Password salah."
+		if a.TOTP != "" {
+			msg = "Password atau kode salah."
+		}
+		a.loginForm(w, msg)
 		return
 	}
 	tok := randHex(32)
