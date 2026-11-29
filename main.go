@@ -42,6 +42,9 @@ func main() {
 		fmt.Printf("GATE_TOTP_SECRET=%s\n%s\n", secret, url)
 		return
 	}
+	if cliMain() {
+		return
+	}
 
 	hash := os.Getenv("GATE_ADMIN_HASH")
 	if hash == "" {

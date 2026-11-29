@@ -35,6 +35,15 @@ printf '@import "tailwindcss";\n@source "%s/templates";\n' "$OLDPWD" > input.css
 npx @tailwindcss/cli -i input.css -o "$OLDPWD/static/app.css" --minify
 ```
 
+## API token + CLI
+Buat token di panel (bagian "API token"). Token hanya bisa mengelola IP pada situs yang sudah ada.
+```
+export GATE_URL=http://127.0.0.1:9180 GATE_TOKEN=ag_...
+access-gate allow 1.2.3.4 --site lrc --ttl 2h [--path /admin] [--label hp]
+access-gate list --site lrc
+access-gate revoke <id> --site lrc
+```
+
 ## Pasang di nginx
 Lihat `deploy/nginx-snippet.conf`. Header `X-Site` = nama situs yang dibuat di UI.
 

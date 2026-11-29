@@ -37,6 +37,13 @@ CREATE TABLE IF NOT EXISTS denied (
 	site TEXT NOT NULL,
 	ip   TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tokens (
+	id           INTEGER PRIMARY KEY,
+	name         TEXT NOT NULL UNIQUE,
+	hash         TEXT NOT NULL UNIQUE,
+	created_at   INTEGER NOT NULL,
+	last_used_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS audit (
 	id     INTEGER PRIMARY KEY,
 	ts     INTEGER NOT NULL,

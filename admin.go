@@ -84,6 +84,9 @@ func (a *Admin) Routes() http.Handler {
 	m.HandleFunc("POST /entry/add", a.authed(a.entryAdd))
 	m.HandleFunc("POST /entry/delete", a.authed(a.entryDelete))
 	m.HandleFunc("POST /entry/me", a.authed(a.entryMe))
+	m.HandleFunc("POST /token/add", a.authed(a.tokenAdd))
+	m.HandleFunc("POST /token/delete", a.authed(a.tokenDelete))
+	a.APIRoutes(m)
 	return m
 }
 
@@ -208,6 +211,11 @@ type siteView struct {
 }
 
 func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request, s session) {
+	a.renderDashboard(w, r, s, "")
+}
+
+// renderDashboard shows the panel; newToken is a just-created raw token, shown exactly once.
+func (a *Admin) renderDashboard(w http.ResponseWriter, r *http.Request, s session, newToken string) {
 	sites, err := a.Store.ListSites()
 	if err != nil {
 		a.fail(w, err)
@@ -232,9 +240,36 @@ func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request, s session) {
 		a.fail(w, err)
 		return
 	}
+	tokens, err := a.Store.ListTokens()
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	if newToken != "" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	tpl.ExecuteTemplate(w, "index.html", map[string]any{
-		"CSRF": s.csrf, "Sites": views, "Denied": denied, "Audit": audit, "MyIP": realIP(r, a.Trusted), "Msg": r.URL.Query().Get("msg"),
+		"CSRF": s.csrf, "Sites": views, "Denied": denied, "Audit": audit, "Tokens": tokens, "NewToken": newToken,
+		"MyIP": realIP(r, a.Trusted), "Msg": r.URL.Query().Get("msg"),
 	})
+}
+
+// tokenAdd renders the dashboard directly instead of redirecting, so the raw token never
+// appears in a URL, browser history or access log.
+func (a *Admin) tokenAdd(w http.ResponseWriter, r *http.Request, s session) {
+	name := r.FormValue("name")
+	raw, err := a.Store.AddToken(name, a.now())
+	if err != nil {
+		a.done(w, r, err)
+		return
+	}
+	a.audit("admin", realIP(r, a.Trusted), "token.add", strings.TrimSpace(name))
+	a.renderDashboard(w, r, s, raw)
+}
+
+func (a *Admin) tokenDelete(w http.ResponseWriter, r *http.Request, _ session) {
+	n := a.Store.TokenName(id(r))
+	a.change(w, r, "token.delete", n, a.Store.DeleteToken(id(r)))
 }
 
 const auditShown = 50
