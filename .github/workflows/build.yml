@@ -31,3 +31,14 @@ jobs:
           files="access-gate-linux-amd64 access-gate-linux-amd64.sha256"
           [ -f access-gate-linux-amd64.sig ] && files="$files access-gate-linux-amd64.sig"
           gh release upload latest $files --clobber
+  # The server updates on this workflow's success; continue-on-error keeps a broken demo from
+  # blocking that (the job still shows red in the Actions UI).
+  demo:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f demo/docker-compose.yml up -d --build
+      - run: bash demo/smoke.sh
+      - if: failure()
+        run: docker compose -f demo/docker-compose.yml logs

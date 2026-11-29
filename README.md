@@ -67,4 +67,4 @@ cek sha256, menaruhnya di `GATE_STAGE_DIR`, lalu keluar; systemd (`deploy/access
 - `X-Real-IP` hanya dipercaya dari peer di `GATE_TRUSTED_PROXIES`; header Cloudflare diabaikan Go, nginx `real_ip` yang menanganinya.
 - Panel admin tidak dilindungi whitelist ini (agar tidak terkunci); lindungi dengan password kuat + bind loopback/Tailscale.
 - Sesi dan penghitung gagal login ada di memori (hilang saat restart). `/auth` memakai snapshot whitelist di memori yang dibangun ulang setelah setiap perubahan lewat gate; perubahan langsung ke file SQLite dari luar proses baru terlihat setelah restart.
-- Test: `go test ./...`. Integrasi nginx nyata belum diuji.
+- Test: `go test ./...`. Integrasi nginx nyata diuji oleh `demo/smoke.sh` (job `demo` di CI).
