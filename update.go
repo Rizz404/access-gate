@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -25,13 +26,14 @@ const (
 // the main branch it downloads the release asset of Repo (fixed URL, never taken from the
 // payload), verifies its sha256, stages it in Dir as "access-gate.new" and exits; systemd
 // (Restart=always + ExecStartPre) installs the staged binary and starts it.
-// shortcut: sha256 comes from the same release as the binary, so it guards corruption, not a
-// compromised repo; trust = GitHub repo access. Upgrade to signed artifacts if that matters.
+// The sha256 comes from the same release as the binary, so it only guards corruption; set
+// PubKey to also require an ed25519 signature made in CI (see sign.go for what that covers).
 type Updater struct {
 	Secret []byte
-	Repo   string // owner/name
-	Dir    string // writable staging dir
-	Exe    string // running binary, to skip no-op updates
+	PubKey ed25519.PublicKey // nil = signatures not checked
+	Repo   string            // owner/name
+	Dir    string            // writable staging dir
+	Exe    string            // running binary, to skip no-op updates
 	Fetch  func(url string) ([]byte, error)
 	Exit   func()
 	Go     func(func()) // test hook; default runs in a goroutine
@@ -136,6 +138,15 @@ func (u *Updater) stage() error {
 	got := sha256.Sum256(bin)
 	if len(f) == 0 || !strings.EqualFold(f[0], hex.EncodeToString(got[:])) {
 		return errors.New("sha256 mismatch")
+	}
+	if u.PubKey != nil {
+		sig, err := u.Fetch(base + ".sig")
+		if err != nil {
+			return err
+		}
+		if err := verifySig(u.PubKey, bin, sig); err != nil {
+			return err
+		}
 	}
 	if cur, err := os.ReadFile(u.Exe); err == nil && sha256.Sum256(cur) == got {
 		return errUpToDate

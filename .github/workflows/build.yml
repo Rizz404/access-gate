@@ -17,9 +17,17 @@ jobs:
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o access-gate-linux-amd64 .
           sha256sum access-gate-linux-amd64 > access-gate-linux-amd64.sha256
+      - name: sign binary (skipped until the GATE_SIGNING_KEY secret exists)
+        env:
+          GATE_SIGNING_KEY: ${{ secrets.GATE_SIGNING_KEY }}
+        if: env.GATE_SIGNING_KEY != ''
+        run: ./access-gate-linux-amd64 sign access-gate-linux-amd64 > access-gate-linux-amd64.sig
       - name: publish to rolling release "latest"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "Rolling build of main; the server pulls this after the webhook fires."
-          gh release upload latest access-gate-linux-amd64 access-gate-linux-amd64.sha256 --clobber
+          # upload the signature together with the binary so a server never sees a new binary with an old .sig
+          files="access-gate-linux-amd64 access-gate-linux-amd64.sha256"
+          [ -f access-gate-linux-amd64.sig ] && files="$files access-gate-linux-amd64.sig"
+          gh release upload latest $files --clobber

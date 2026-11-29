@@ -25,6 +25,7 @@ Admin UI: `http://127.0.0.1:9180` · endpoint nginx: `http://127.0.0.1:9181/auth
 | `GATE_WEBHOOK_SECRET` | kosong | secret webhook GitHub; kosong = auto-update mati |
 | `GATE_UPDATE_REPO` | (wajib jika webhook aktif) | `owner/nama` repo sumber binary |
 | `GATE_STAGE_DIR` | folder `GATE_DB` | tempat binary baru disiapkan |
+| `GATE_UPDATE_PUBKEY` | kosong | kunci publik ed25519; jika diisi, update wajib bertanda tangan |
 
 ## UI (htmx + Tailwind)
 `static/htmx.min.js` (htmx 2.0.11) dan `static/app.css` (hasil build Tailwind) ikut di-embed ke binary, tanpa CDN.
@@ -54,6 +55,11 @@ cek sha256, menaruhnya di `GATE_STAGE_DIR`, lalu keluar; systemd (`deploy/access
 - Webhook: payload `application/json`, event **Workflow runs**, secret = `GATE_WEBHOOK_SECRET` (HMAC-SHA256 diverifikasi).
 - Hanya event `completed` + `success` di branch `main` dari `GATE_UPDATE_REPO` yang diproses; binary identik dilewati.
 - sha256 berasal dari release yang sama, jadi melindungi dari file rusak, bukan dari repo yang dibobol.
+- Signature ed25519 (opsional). Aktifkan **berurutan**, karena kalau terbalik auto-update berhenti:
+  1. `access-gate keygen`, lalu simpan `GATE_SIGNING_KEY` sebagai GitHub secret repo.
+  2. Push. Pastikan release `latest` sudah berisi `access-gate-linux-amd64.sig`.
+  3. Isi `GATE_UPDATE_PUBKEY` di `/etc/access-gate.env`, lalu restart. Sejak itu binary tanpa signature valid ditolak.
+- Signature melindungi dari asset release yang diganti atau token rilis yang bocor, tetapi tidak dari orang yang bisa mengubah workflow repo (kunci ada di CI).
 
 ## Perilaku & batasan
 - Fail-closed: situs tak dikenal/nonaktif, IP tak valid, atau error DB = ditolak. Jika proses gate mati, situs terlindungi ikut menolak semua.

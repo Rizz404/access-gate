@@ -1,8 +1,10 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -100,6 +102,47 @@ func TestWebhookUpdateStagesAndExits(t *testing.T) {
 	}
 	if f.fetched[0] != "https://github.com/Rizz404/access-gate/releases/download/latest/"+assetName {
 		t.Errorf("unexpected url %s", f.fetched[0])
+	}
+}
+
+func TestUpdateSignature(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	bin := []byte("new binary")
+	goodSig := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, bin))
+	_, otherPriv, _ := ed25519.GenerateKey(nil)
+	wrongKeySig := base64.StdEncoding.EncodeToString(ed25519.Sign(otherPriv, bin))
+
+	for name, sig := range map[string]string{"valid": goodSig, "wrong key": wrongKeySig, "garbage": "!!", "missing": ""} {
+		f := newFixture(t, bin, sumHex(bin))
+		f.u.PubKey = pub
+		fetch := f.u.Fetch
+		f.u.Fetch = func(url string) ([]byte, error) {
+			if strings.HasSuffix(url, ".sig") {
+				if sig == "" {
+					return nil, errors.New("404")
+				}
+				return []byte(sig + "\n"), nil
+			}
+			return fetch(url)
+		}
+		f.u.update()
+		_, staged := os.Stat(filepath.Join(f.dir, "access-gate.new"))
+		if want := name == "valid"; f.exited != want || (staged == nil) != want {
+			t.Errorf("%s: exited=%v staged=%v want %v", name, f.exited, staged == nil, want)
+		}
+	}
+
+	// sign/parse round trip as used by `access-gate keygen` + `access-gate sign`
+	s, err := signBytes(base64.StdEncoding.EncodeToString(priv), bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := parsePublicKey(base64.StdEncoding.EncodeToString(pub))
+	if err != nil || verifySig(p, bin, []byte(s)) != nil || verifySig(p, []byte("tampered"), []byte(s)) == nil {
+		t.Error("sign/verify round trip")
+	}
+	if _, err := parsePublicKey("c2hvcnQ="); err == nil {
+		t.Error("short key must be rejected")
 	}
 }
 

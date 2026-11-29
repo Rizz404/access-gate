@@ -45,6 +45,12 @@ func main() {
 	if cliMain() {
 		return
 	}
+	if ok, err := signCommand(os.Args[1:]); ok {
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	hash := os.Getenv("GATE_ADMIN_HASH")
 	if hash == "" {
@@ -75,6 +81,13 @@ func main() {
 		exe, _ := os.Executable()
 		up := &Updater{Secret: []byte(secret), Repo: repo, Exe: exe, Fetch: httpFetch, Retry: 15 * time.Second,
 			Dir: env("GATE_STAGE_DIR", filepath.Dir(env("GATE_DB", "access-gate.db"))), Exit: func() { os.Exit(0) }}
+		if k := os.Getenv("GATE_UPDATE_PUBKEY"); k != "" {
+			if up.PubKey, err = parsePublicKey(k); err != nil {
+				log.Fatalf("GATE_UPDATE_PUBKEY: %v", err)
+			}
+		} else {
+			log.Print("warning: GATE_UPDATE_PUBKEY kosong, signature update tidak dicek")
+		}
 		admin.Hook = http.HandlerFunc(up.Handler)
 		log.Printf("webhook update enabled for %s", repo)
 	}
