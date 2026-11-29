@@ -206,6 +206,12 @@ func (s *Store) AddSite(name, upstream string) error {
 	return s.exec(`INSERT INTO sites(name, upstream) VALUES(?,?)`, name, upstream)
 }
 
+// Known reports whether site is enabled (store errors count as unknown).
+func (s *Store) Known(site string) bool {
+	_, ok, err := s.site(site)
+	return ok && err == nil
+}
+
 // Upstream returns the proxy target of an enabled site ("" if unknown, disabled, or not set).
 func (s *Store) Upstream(site string) (string, error) {
 	x, _, err := s.site(site)

@@ -55,8 +55,23 @@ const statusDrop = 444
 // allowed decides the request for rawPath; on deny/error it writes the response (denyCode/500)
 // and returns false.
 func (a *App) allowed(w http.ResponseWriter, r *http.Request, rawPath string, denyCode int) bool {
+	start := time.Now()
+	mode := "proxy" // only auth_request mode answers denials with 403
+	if denyCode == http.StatusForbidden {
+		mode = "auth"
+	}
 	site, ip := r.Header.Get("X-Site"), realIP(r, a.Trusted)
 	ok, err := a.Store.Allowed(site, ip, rawPath, a.now())
+	label := site
+	if !a.Store.Known(site) {
+		label = unknownSite
+	}
+	result := map[bool]string{true: "allow", false: "deny"}[ok]
+	if err != nil {
+		result = "error"
+	}
+	decisions.WithLabelValues(label, mode, result).Inc()
+	decisionSeconds.WithLabelValues(mode).Observe(time.Since(start).Seconds())
 	if err != nil {
 		log.Printf("auth: store error: %v", err)
 		http.Error(w, "error", http.StatusInternalServerError)

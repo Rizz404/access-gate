@@ -75,7 +75,7 @@ func TestCacheConcurrent(t *testing.T) {
 }
 
 // BenchmarkAllowed measures one /auth decision on a site with 50 entries
-// (Ryzen laptop: ~89µs/329 allocs reading SQLite per call, ~0.8µs/1 alloc from the snapshot).
+// (dev laptop: ~89µs/329 allocs reading SQLite per call, ~0.8µs/1 alloc from the snapshot).
 func BenchmarkAllowed(b *testing.B) {
 	s, err := OpenStore(b.TempDir() + "/b.db")
 	if err != nil {

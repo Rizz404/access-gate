@@ -11,7 +11,7 @@ echo -n 'passwordmu' | go run . hash        # hasilnya untuk GATE_ADMIN_HASH
 export GATE_ADMIN_HASH='$2a$10$...'
 go run .
 ```
-Admin UI: `http://127.0.0.1:9180` · endpoint nginx: `http://127.0.0.1:9181/auth`
+Admin UI: `http://127.0.0.1:9180` · endpoint nginx: `http://127.0.0.1:9181/auth` · Prometheus: `http://127.0.0.1:9181/metrics`
 
 | Env | Default | Fungsi |
 |---|---|---|

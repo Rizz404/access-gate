@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -66,6 +67,7 @@ func main() {
 	// /auth listens on its own address (loopback by default) so only the local nginx can reach it.
 	authMux := http.NewServeMux()
 	authMux.HandleFunc("/auth", app.authHandler)
+	authMux.Handle("GET /metrics", promhttp.Handler())
 	authAddr, adminAddr := env("GATE_ADDR_AUTH", "127.0.0.1:9181"), env("GATE_ADDR_ADMIN", "127.0.0.1:9180")
 	go func() {
 		srv := &http.Server{Addr: authAddr, Handler: authMux, ReadHeaderTimeout: 5 * time.Second}
