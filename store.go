@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -58,7 +59,87 @@ type Denied struct {
 	IP   string
 }
 
-type Store struct{ db *sql.DB }
+// Store wraps SQLite. Decisions read an in-memory snapshot of enabled sites, rebuilt lazily
+// after any write through Store.
+// shortcut: writes made outside this process (sqlite3 CLI, a second instance) are not seen
+// until restart; add a short TTL or data_version check if that is ever needed.
+type Store struct {
+	db   *sql.DB
+	mu   sync.RWMutex
+	snap map[string]siteSnap // nil = must reload
+}
+
+type siteSnap struct {
+	upstream string
+	rules    []rule
+}
+
+func (s *Store) invalidate() {
+	s.mu.Lock()
+	s.snap = nil
+	s.mu.Unlock()
+}
+
+// exec runs a write and drops the snapshot. The snapshot is dropped even if the write fails,
+// because a failed statement may still have partially applied.
+func (s *Store) exec(q string, args ...any) error {
+	_, err := s.db.Exec(q, args...)
+	s.invalidate()
+	return err
+}
+
+// site returns the snapshot of an enabled site (ok=false if unknown or disabled).
+func (s *Store) site(name string) (siteSnap, bool, error) {
+	s.mu.RLock()
+	if s.snap != nil {
+		x, ok := s.snap[name]
+		s.mu.RUnlock()
+		return x, ok, nil
+	}
+	s.mu.RUnlock()
+	// Load under the write lock: a concurrent invalidate waits, so a write that commits during
+	// the load cannot be hidden behind a stale snapshot.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.snap == nil {
+		m, err := s.load()
+		if err != nil {
+			return siteSnap{}, false, err
+		}
+		s.snap = m
+	}
+	x, ok := s.snap[name]
+	return x, ok, nil
+}
+
+// load reads every enabled site with all its entries, expired ones included: an expired
+// /admin entry must keep /admin protected instead of letting it fall back to the "/" rule.
+func (s *Store) load() (map[string]siteSnap, error) {
+	rows, err := s.db.Query(`SELECT st.name, st.upstream, e.cidr, e.path, COALESCE(e.expires_at, 0)
+		FROM sites st LEFT JOIN entries e ON e.site_id=st.id WHERE st.enabled=1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	m := map[string]siteSnap{}
+	for rows.Next() {
+		var name, up string
+		var cidr, path sql.NullString
+		var exp int64
+		if err := rows.Scan(&name, &up, &cidr, &path, &exp); err != nil {
+			return nil, err
+		}
+		x := m[name]
+		x.upstream = up
+		if cidr.Valid {
+			if p, err := netip.ParsePrefix(cidr.String); err == nil {
+				x.rules = append(x.rules, rule{prefix: p, path: path.String, expires: exp})
+			}
+		}
+		m[name] = x
+	}
+	return m, rows.Err()
+}
 
 func OpenStore(path string) (*Store, error) {
 	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
@@ -122,28 +203,21 @@ func (s *Store) AddSite(name, upstream string) error {
 			return errors.New("upstream harus berupa URL http(s)://host[:port]")
 		}
 	}
-	_, err := s.db.Exec(`INSERT INTO sites(name, upstream) VALUES(?,?)`, name, upstream)
-	return err
+	return s.exec(`INSERT INTO sites(name, upstream) VALUES(?,?)`, name, upstream)
 }
 
 // Upstream returns the proxy target of an enabled site ("" if unknown, disabled, or not set).
 func (s *Store) Upstream(site string) (string, error) {
-	var u string
-	err := s.db.QueryRow(`SELECT upstream FROM sites WHERE name=? AND enabled=1`, site).Scan(&u)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return u, err
+	x, _, err := s.site(site)
+	return x.upstream, err
 }
 
 func (s *Store) DeleteSite(id int64) error {
-	_, err := s.db.Exec(`DELETE FROM sites WHERE id=?`, id)
-	return err
+	return s.exec(`DELETE FROM sites WHERE id=?`, id)
 }
 
 func (s *Store) SetSiteEnabled(id int64, enabled bool) error {
-	_, err := s.db.Exec(`UPDATE sites SET enabled=? WHERE id=?`, enabled, id)
-	return err
+	return s.exec(`UPDATE sites SET enabled=? WHERE id=?`, enabled, id)
 }
 
 func (s *Store) ListSites() ([]Site, error) {
@@ -178,15 +252,13 @@ func (s *Store) AddEntry(siteID int64, cidr, label, path string, expires *time.T
 	if expires != nil {
 		exp = expires.Unix()
 	}
-	_, err = s.db.Exec(`INSERT INTO entries(site_id, cidr, label, path, expires_at, created_at) VALUES(?,?,?,?,?,?)
+	return s.exec(`INSERT INTO entries(site_id, cidr, label, path, expires_at, created_at) VALUES(?,?,?,?,?,?)
 		ON CONFLICT(site_id, cidr, path) DO UPDATE SET label=excluded.label, expires_at=excluded.expires_at`,
 		siteID, p.String(), label, rp, exp, time.Now().Unix())
-	return err
 }
 
 func (s *Store) DeleteEntry(id int64) error {
-	_, err := s.db.Exec(`DELETE FROM entries WHERE id=?`, id)
-	return err
+	return s.exec(`DELETE FROM entries WHERE id=?`, id)
 }
 
 func (s *Store) ListEntries(siteID int64) ([]Entry, error) {
@@ -207,31 +279,6 @@ func (s *Store) ListEntries(siteID int64) ([]Entry, error) {
 			e.ExpiresAt = &t
 		}
 		out = append(out, e)
-	}
-	return out, rows.Err()
-}
-
-// rules returns all entries of an enabled site, expired ones included: an expired /admin entry
-// must keep /admin protected instead of letting it fall back to the "/" rule.
-// Unknown or disabled site -> none.
-// shortcut: queries SQLite on every call (no cache), upgrade if /auth latency or load matters.
-func (s *Store) rules(site string) ([]rule, error) {
-	rows, err := s.db.Query(`SELECT e.cidr, e.path, COALESCE(e.expires_at, 0) FROM entries e
-		JOIN sites st ON st.id=e.site_id WHERE st.name=? AND st.enabled=1`, site)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []rule
-	for rows.Next() {
-		var c string
-		var r rule
-		if err := rows.Scan(&c, &r.path, &r.expires); err != nil {
-			return nil, err
-		}
-		if r.prefix, err = netip.ParsePrefix(c); err == nil {
-			out = append(out, r)
-		}
 	}
 	return out, rows.Err()
 }

@@ -116,9 +116,9 @@ func (s *Store) Allowed(site, ip, rawPath string, now time.Time) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	rules, err := s.rules(site)
+	x, _, err := s.site(site)
 	if err != nil {
 		return false, err
 	}
-	return decide(rules, a.Unmap(), rawPath, now.Unix()), nil
+	return decide(x.rules, a.Unmap(), rawPath, now.Unix()), nil
 }
